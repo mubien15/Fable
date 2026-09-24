@@ -85,7 +85,7 @@ export default function TermsPage() {
 
           <h2 style={s.h2}>Cancellation</h2>
           <p style={s.p}>
-            You can cancel your subscription at any time from your account settings. Your access continues until the end of the current billing period. To cancel or request a refund outside of normal flow, email <a href="mailto:mubien.ahsan@gmail.com" style={s.email}>mubien.ahsan@gmail.com</a>.
+            You can cancel your subscription at any time from your account settings. Your access continues until the end of the current billing period. To cancel or request a refund outside of normal flow, email <a href="mailto:hello@mubienahsan.com" style={s.email}>hello@mubienahsan.com</a>.
           </p>
 
           <h2 style={s.h2}>Acceptable use</h2>
@@ -124,7 +124,7 @@ export default function TermsPage() {
 
           <h2 style={s.h2}>Contact</h2>
           <p style={s.p}>
-            Questions? Email <a href="mailto:mubien.ahsan@gmail.com" style={s.email}>mubien.ahsan@gmail.com</a>.
+            Questions? Email <a href="mailto:hello@mubienahsan.com" style={s.email}>hello@mubienahsan.com</a>.
           </p>
 
           <hr style={s.divider} />

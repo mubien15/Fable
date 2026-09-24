@@ -3543,7 +3543,7 @@ function ProgressScreen({ sessions, setScreen, dailyRep, completedData, openBrie
           Something feel off, or have an idea? It goes straight to the founder.
         </p>
         <a
-          href="mailto:mubien.ahsan@gmail.com?subject=Fable%20feedback&body=What%27s%20on%20your%20mind%3F%0A%0A"
+          href="mailto:hello@mubienahsan.com?subject=Fable%20feedback&body=What%27s%20on%20your%20mind%3F%0A%0A"
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 8,
             background: C.surface, border: `1.5px solid ${C.border}`, borderRadius: 24,

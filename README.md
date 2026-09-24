@@ -1,63 +1,63 @@
-# Fable — AI Communication Coach
+# Fable — AI communication coach
 
-A free, mobile-first web app that helps everyday adults navigate real-life conversations. No login. No API key from users. Fully free to use.
+Fable is a working AI product for rehearsing difficult professional conversations before they
+happen. A user chooses a scenario and pressure level, speaks or types through the exchange, and
+receives specific coaching on what landed, what created friction, and what to try next.
 
-## Tech Stack
+**Live product:** [fable-nu.vercel.app](https://fable-nu.vercel.app)
 
-- **Next.js 14** (React + serverless API routes)
-- **Anthropic Claude** (server-side only — key never exposed to browser)
-- **Vercel** (hosting, free tier)
-- **Web Speech API** (voice input, built into browsers)
-- **localStorage** (all user data stored locally)
+## Why I built it
 
-## Deploy to Vercel (5 minutes)
+Most communication advice arrives after the moment that mattered. Fable creates a safe practice
+environment before a performance review, difficult feedback conversation, negotiation, client
+challenge, or leadership decision.
 
-1. **Push to GitHub**
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit"
-   gh repo create fable --public --push
-   # or manually create repo at github.com and push
-   ```
+The product is designed around a harder AI problem than generating plausible dialogue: keeping a
+counterpart consistent, calibrating resistance, producing evidence-based feedback, and avoiding
+the agreeable responses that make practice feel good but teach very little.
 
-2. **Connect to Vercel**
-   - Go to [vercel.com](https://vercel.com) and sign in with GitHub
-   - Click **Add New Project** → import your `fable` repo
-   - Framework: **Next.js** (auto-detected)
+## Product capabilities
 
-3. **Add your API key**
-   - In Vercel: **Settings → Environment Variables**
-   - Name: `ANTHROPIC_API_KEY`
-   - Value: your key from [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys)
-   - Select: Production, Preview, Development
-   - Click **Save**
+- More than 30 structured workplace scenarios across audit, consulting, career, and leadership
+- Three pressure levels with adaptive counterpart behavior
+- Custom rehearsal mode for a real conversation the user is preparing to have
+- Written and voice interaction
+- Post-session coaching, notes, and daily practice
+- Free usage allowance plus monthly and annual subscriptions
 
-4. **Deploy**
-   - Click **Deploy** — Vercel builds and gives you a live URL instantly
-   - Every `git push` auto-deploys
+## Architecture
 
-## Local Development
+- Next.js and React interface
+- Anthropic models for conversation simulation and coaching
+- OpenAI speech services for transcription and text to speech
+- Supabase authentication, session storage, and usage controls
+- Stripe Checkout, Customer Portal, subscriptions, and verified webhooks
+- Vercel hosting and analytics
+
+AI provider keys, Stripe credentials, and the Supabase service role remain in server-side
+environment variables. Browser code receives only the public Supabase URL and anonymous key.
+
+## Run locally
 
 ```bash
 npm install
 cp .env.local.example .env.local
-# Add your API key to .env.local
 npm run dev
-# Open http://localhost:3000
 ```
 
-## Project Structure
+Open [http://localhost:3000](http://localhost:3000).
 
-```
-/pages
-  index.jsx          ← entire client-side app (all screens)
-  /api
-    coaching.js      ← serverless route (Claude API, key lives here)
-/styles
-  globals.css
-```
+The example environment file lists the required variable names without credentials. A local setup
+needs configured Supabase, Stripe, and model-provider accounts.
 
-## How the API key stays private
+## Product boundaries
 
-The Claude API is only called from `/pages/api/coaching.js` — a serverless function that runs on Vercel's servers. The browser never sees the key. Users make requests to `/api/coaching` on your domain, not to Anthropic directly.
+Fable is a practice and reflection tool. It does not provide legal, employment, mental-health, or
+professional advice, and its feedback should be treated as a prompt for judgment rather than an
+authoritative assessment.
+
+## Reuse
+
+This repository is public as a portfolio artifact. The scenario library, prompts, product copy,
+visual identity, and commercial implementation are not licensed for reuse. Contact
+[hello@mubienahsan.com](mailto:hello@mubienahsan.com) with questions.

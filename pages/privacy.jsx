@@ -87,7 +87,7 @@ export default function PrivacyPage() {
 
           <h2 style={s.h2}>Data retention</h2>
           <p style={s.p}>
-            Your session data and transcripts are stored for as long as your account is active. You can request deletion of all your data at any time by emailing <a href="mailto:mubien.ahsan@gmail.com" style={s.email}>mubien.ahsan@gmail.com</a> — we'll action it within 7 days.
+            Your session data and transcripts are stored for as long as your account is active. You can request deletion of all your data at any time by emailing <a href="mailto:hello@mubienahsan.com" style={s.email}>hello@mubienahsan.com</a> — we'll action it within 7 days.
           </p>
 
           <h2 style={s.h2}>Security</h2>
@@ -102,7 +102,7 @@ export default function PrivacyPage() {
 
           <h2 style={s.h2}>Your rights</h2>
           <p style={s.p}>
-            You have the right to access, correct, or delete your personal data at any time. To exercise any of these rights, contact us at <a href="mailto:mubien.ahsan@gmail.com" style={s.email}>mubien.ahsan@gmail.com</a>.
+            You have the right to access, correct, or delete your personal data at any time. To exercise any of these rights, contact us at <a href="mailto:hello@mubienahsan.com" style={s.email}>hello@mubienahsan.com</a>.
           </p>
 
           <h2 style={s.h2}>Changes to this policy</h2>
@@ -112,7 +112,7 @@ export default function PrivacyPage() {
 
           <h2 style={s.h2}>Contact</h2>
           <p style={s.p}>
-            Questions about this policy? Email <a href="mailto:mubien.ahsan@gmail.com" style={s.email}>mubien.ahsan@gmail.com</a>.
+            Questions about this policy? Email <a href="mailto:hello@mubienahsan.com" style={s.email}>hello@mubienahsan.com</a>.
           </p>
 
           <hr style={s.divider} />
