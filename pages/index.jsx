@@ -2023,6 +2023,7 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
   }
 
   const speak = async (text, voice = 'onyx') => {
+    const role = session?.scenarioData?.counterpartRole
     if (!text) return
 
     // Strip roleplay action cues before sending to TTS — they sound wrong
@@ -2044,7 +2045,7 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
       const res = await apiFetch('/api/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: ttsText, voice }),
+        body: JSON.stringify({ text: ttsText, voice, role }),
       })
 
       if (!res.ok) {
@@ -4517,7 +4518,7 @@ function ScenarioBriefingScreen({ scenario, initialDifficulty = 'medium', onStar
       </p>
       <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
         {[
-          { id: true,  icon: 'mic',  label: 'Voice',     desc: 'Speak & listen — most realistic' },
+          { id: true,  icon: 'mic',  label: 'Voice',     desc: 'Speak & listen — AI voice' },
           { id: false, icon: 'chat', label: 'Text only', desc: 'Type — quieter environments' },
         ].map((opt) => (
           <button
