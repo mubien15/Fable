@@ -1,27 +1,12 @@
-import Anthropic from '@anthropic-ai/sdk'
 import { buildCoachingFeedbackSystem, buildScenarioPrompt, PATTERN_SYSTEM, buildCoachPrompt } from '../../lib/coachPrompt'
+import { askClaude, askClaudeForJson } from '../../lib/claude'
 import { enforceLimit, enforceSessionStart } from '../../lib/usageLimit'
 
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+export const config = { maxDuration: 60 }
 
 // Lightweight, read-only modes that don't generate billable content on every
 // keystroke and shouldn't burn a free user's daily quota.
 const UNMETERED_MODES = new Set(['pattern', 'profile'])
-
-// ─── Fallback when API fails ───────────────────────────────────────────────
-
-const FALLBACK = {
-  strengths: [
-    { label: 'You showed up', note: 'Practicing the conversation before it happens already puts you ahead of most people.' },
-    { label: 'Clear intent',  note: 'Your message has a clear purpose — that gives us a solid foundation to work from.' },
-  ],
-  sharpen: {
-    label: 'Try again shortly',
-    note: 'The coach is temporarily unavailable — give it a moment and resubmit.',
-  },
-  rewrite: "Let's pick this back up in a moment. I want to give your words the attention they deserve.",
-  coachNote: 'Connection hiccup. Keep going — showing up to practice is already the hard part.',
-}
 
 // ─── Handler ───────────────────────────────────────────────────────────────
 
@@ -69,14 +54,13 @@ export default async function handler(req, res) {
       }))
       history.push({ role: 'user', content: userMessage || 'Hello.' })
 
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 500,
+      const reply = await askClaude({
+        replyTokens: 500,
         system: buildCoachPrompt(coachMode, lifeArea, guidedAnswers),
         messages: history,
       })
 
-      return res.json({ reply: response.content[0].text })
+      return res.json({ reply })
     }
 
     // ── Coach debrief — generates insight + next step from conversation ───
@@ -86,9 +70,8 @@ export default async function handler(req, res) {
         .map((m) => `${m.role === 'user' ? 'User' : 'Coach'}: ${m.content}`)
         .join('\n\n')
 
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 300,
+      const debrief = await askClaudeForJson({
+        replyTokens: 300,
         system: `You are reflecting on a completed coaching conversation and generating a warm, specific debrief. Return valid JSON only — no markdown, no preamble.`,
         messages: [{
           role: 'user',
@@ -96,9 +79,7 @@ export default async function handler(req, res) {
         }],
       })
 
-      const raw     = response.content[0].text.trim()
-      const cleaned = raw.replace(/^```json?\s*/i, '').replace(/\s*```$/, '')
-      return res.json(JSON.parse(cleaned))
+      return res.json(debrief)
     }
 
     // ── Rehearse: build a custom scenario from the user's own inputs ──────
@@ -157,16 +138,12 @@ Build a scenario object. Return ONLY valid JSON — no preamble, no markdown:
 
 Make it feel written specifically for this person's situation. Do not be generic. Reference specifics from their inputs. The opening line should feel real and slightly uncomfortable — exactly how this person would actually open the conversation.`
 
-      const genResponse = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 1200,
+      const scenario = await askClaudeForJson({
+        replyTokens: 1200,
+        effort: 'medium',
         system: 'You are a senior communication coach and scenario designer. You return only valid JSON, no markdown, no preamble.',
         messages: [{ role: 'user', content: genPrompt }],
       })
-
-      const gRaw     = genResponse.content[0].text.trim()
-      const gCleaned = gRaw.replace(/^```json?\s*/i, '').replace(/\s*```$/, '')
-      const scenario = JSON.parse(gCleaned)
 
       // The simulation prompt builder expects `system_prompt_addition`; map the
       // generated counterpart instructions onto it so role-play runs identically.
@@ -188,14 +165,13 @@ Make it feel written specifically for this person's situation. Do not be generic
       history.push({ role: 'user', content: userMessage })
 
       const { archetypeSeed = null } = req.body
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 256,  // counterpart replies are 1-2 sentences; lower ceiling = faster
+      const reply = await askClaude({
+        replyTokens: 256,
         system: buildScenarioPrompt(scenario, difficulty, userRole, archetypeSeed),
         messages: history,
       })
 
-      return res.json({ reply: response.content[0].text })
+      return res.json({ reply })
     }
 
     // ── Simulation hint — in-the-moment coaching nudge ────────────────────
@@ -208,9 +184,8 @@ Make it feel written specifically for this person's situation. Do not be generic
         `${m.role === 'user' ? 'PRACTITIONER' : 'COUNTERPART'}: ${m.content}`
       ).join('\n\n')
 
-      const hintResponse = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 120,
+      const hint = await askClaudeForJson({
+        replyTokens: 120,
         system: `You are a communication coach giving a quick in-the-moment nudge during a role-play simulation. Give a direction or question — NOT a script for them to repeat verbatim. Max 2 sentences. Return valid JSON only, no markdown: {"hint": "..."}`,
         messages: [{
           role: 'user',
@@ -218,13 +193,7 @@ Make it feel written specifically for this person's situation. Do not be generic
         }],
       })
 
-      try {
-        const hRaw     = hintResponse.content[0].text.trim()
-        const hCleaned = hRaw.replace(/^```json?\s*/i, '').replace(/\s*```$/, '')
-        return res.json(JSON.parse(hCleaned))
-      } catch {
-        return res.json({ hint: 'Try being more specific — name exactly what you observed before drawing a conclusion.' })
-      }
+      return res.json(hint)
     }
 
     // ── Scenario debrief — structured AI feedback after a simulation ──────
@@ -243,9 +212,9 @@ Make it feel written specifically for this person's situation. Do not be generic
       const focusItems = scen?.coaching_focus || []
       const focusLines = focusItems.map((f) => `"${f}": <integer 1-5>`).join(',\n    ')
 
-      const debriefResponse = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 1500,
+      const debrief = await askClaudeForJson({
+        replyTokens: 1500,
+        effort: 'medium',
         system: `You are a senior communication coach reviewing a professional role-play simulation. Be specific to what actually happened — quote exact words. Return valid JSON only, no markdown, no preamble.`,
         messages: [{
           role: 'user',
@@ -297,26 +266,9 @@ Return ONLY valid JSON in this exact structure — no extra keys, no markdown:
         }],
       })
 
-      try {
-        const dRaw     = debriefResponse.content[0].text.trim()
-        const dCleaned = dRaw.replace(/^```json?\s*/i, '').replace(/\s*```$/, '')
-        return res.json(JSON.parse(dCleaned))
-      } catch {
-        const focusScores = {}
-        focusItems.forEach((f) => { focusScores[f] = 3 })
-        return res.json({
-          overall_rating: 3,
-          overall_summary: 'You completed the simulation — that takes practice. Review the transcript and look for moments where more specificity or directness could have shifted the dynamic.',
-          what_landed: { observation: 'You engaged with the scenario and kept the conversation moving forward.', quote: '', why_it_works: 'Staying present in a difficult conversation is the foundation of everything else.' },
-          what_created_friction: { observation: 'Some responses could have been more precise or evidence-based.', quote: '', impact: 'Vague language gives the counterpart room to dismiss or deflect your points.' },
-          the_pattern: 'Review the transcript for a repeating habit — it will be visible across multiple exchanges.',
-          try_this_instead: 'Lead with the specific observation before your interpretation — it makes the message harder to dismiss.',
-          the_principle: 'Specificity builds credibility — vague language invites vague responses.',
-          focus_scores: focusScores,
-          speech_observations: { filler_phrases: [], hedging_language: [], strong_moments: [] },
-          next_challenge: 'Try the same scenario at a higher difficulty level and focus on your opening move.',
-        })
-      }
+      const rating = debrief?.overall_rating
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new Error('Debrief came back without a valid rating')
+      return res.json(debrief)
     }
 
     // ── Communication profile — personalized 2-3 sentence summary ────────
@@ -325,9 +277,8 @@ Return ONLY valid JSON in this exact structure — no extra keys, no markdown:
       const strengths = (progressData?.strengths || []).map(s => `${s.area} (${Number(s.avg).toFixed(1)}/5)`).join(', ')
       const develop   = (progressData?.develop   || []).map(s => `${s.area} (${Number(s.avg).toFixed(1)}/5)`).join(', ')
 
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 150,
+      const profile = await askClaude({
+        replyTokens: 150,
         system: `You are a communication coach writing a brief, honest, personalized profile for a professional based on their practice data. Write in second person ("You..."). Return only the profile text, no preamble.`,
         messages: [{
           role: 'user',
@@ -360,14 +311,13 @@ scenario would be a natural next step."`,
         }],
       })
 
-      return res.json({ profile: response.content[0].text.trim() })
+      return res.json({ profile })
     }
 
     // ── Pattern: analyze recent sessions ─────────────────────────────────
     if (mode === 'pattern') {
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-5',
-        max_tokens: 80,
+      const pattern = await askClaude({
+        replyTokens: 80,
         system: PATTERN_SYSTEM,
         messages: [
           {
@@ -377,7 +327,7 @@ scenario would be a natural next step."`,
         ],
       })
 
-      return res.json({ pattern: response.content[0].text })
+      return res.json({ pattern })
     }
 
     // ── Default: coaching feedback (returns JSON for FeedbackScreen) ──────
@@ -387,28 +337,19 @@ scenario would be a natural next step."`,
       `\nWhat they want to say:\n${userMessage}`,
     ].filter(Boolean).join('\n')
 
-    const response = await client.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 900,
+    const feedback = await askClaudeForJson({
+      replyTokens: 900,
+      effort: 'medium',
       system: buildCoachingFeedbackSystem(userRole),
       messages: [{ role: 'user', content: contextLines }],
     })
 
-    const raw     = response.content[0].text.trim()
-    const cleaned = raw.replace(/^```json?\s*/i, '').replace(/\s*```$/, '')
-    return res.json(JSON.parse(cleaned))
+    return res.json(feedback)
 
   } catch (error) {
-    console.error('[coaching] API error:', error?.message || error)
-
-    if (mode === 'coach')           return res.json({ reply: "I'm here with you. Take your time." })
-    if (mode === 'coach-debrief')   return res.json({ insight: 'Something shifted in this conversation — give yourself time to sit with it.', nextStep: 'Notice what came up and let it settle before deciding what to do next.' })
-    if (mode === 'simulation')      return res.json({ reply: "Let's pick this up again in a moment." })
-    if (mode === 'simulation-hint') return res.json({ hint: 'Take a breath and focus on what you observed — lead with evidence, not interpretation.' })
-    if (mode === 'generate-scenario') return res.status(502).json({ error: 'Could not build your scenario right now — please try again in a moment.' })
-    if (mode === 'scenario-debrief') return res.json({ overall_rating: 3, overall_summary: 'Debrief temporarily unavailable — try again in a moment.', what_landed: { observation: '', quote: '', why_it_works: '' }, what_created_friction: { observation: '', quote: '', impact: '' }, the_pattern: '', try_this_instead: '', the_principle: '', focus_scores: {}, speech_observations: { filler_phrases: [], hedging_language: [], strong_moments: [] }, next_challenge: '' })
-    if (mode === 'profile')         return res.json({ profile: null })
-    if (mode === 'pattern')         return res.json({ pattern: 'Keep practicing — patterns emerge over time.' })
-    return res.status(200).json(FALLBACK)
+    // Report the failure. Never stand in for the coach with canned text or a
+    // made-up score: the app shows its own "unavailable" and "try again" states.
+    console.error(`[coaching] ${mode || 'feedback'} failed:`, error?.status || '', error?.message || error)
+    return res.status(502).json({ error: 'coach_unavailable', message: 'The coach isn’t available right now. Please try again in a moment.' })
   }
 }

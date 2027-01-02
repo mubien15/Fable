@@ -1395,11 +1395,11 @@ function CoachConversationScreen({ coachSession, setScreen, onWrapUp }) {
         setCapHit(true)
         return
       }
+      if (!res.ok) throw new Error('coach unavailable')
       const data = await res.json()
-      const reply = (data.reply || '').trim() || "I'm here. Take your time — what's on your mind?"
-      setMessages((prev) => [...prev, { role: 'coach', content: reply }])
+      setMessages((prev) => [...prev, { role: 'coach', content: data.reply }])
     } catch {
-      setMessages((prev) => [...prev, { role: 'coach', content: "I'm here. Take your time." }])
+      setMessages((prev) => [...prev, { role: 'coach', content: 'I couldn’t reply just now. Please send your message again in a moment.' }])
     } finally {
       setLoading(false)
       scrollDown()
@@ -1577,9 +1577,9 @@ function CoachDebriefScreen({ coachSession, setScreen, setSessions, sessions }) 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'coach-debrief', sessionHistory: msgs }),
     })
-      .then((r) => r.json())
+      .then((r) => { if (!r.ok) throw new Error('coach unavailable'); return r.json() })
       .then((d) => setDebrief(d))
-      .catch(() => setDebrief({ insight: 'Something shifted in this conversation.', nextStep: 'Give yourself time to let it settle.' }))
+      .catch(() => setDebrief({ insight: 'The wrap-up isn’t available right now.', nextStep: 'You can still write down and save your own reflection below.' }))
       .finally(() => setLoading(false))
   }, [])
 
@@ -1691,6 +1691,7 @@ function PracticeScreen({ session, setScreen, onFeedback, user }) {
         setLimitMsg(info.message || "You've reached today's free practice limit. Upgrade for unlimited practice, or come back tomorrow.")
         return
       }
+      if (!res.ok) throw new Error('coach unavailable')
       const data = await res.json()
       onFeedback({ feedback: data, userMessage: text.trim() })
       setScreen('feedback')
@@ -1741,7 +1742,7 @@ function PracticeScreen({ session, setScreen, onFeedback, user }) {
       {submitError && (
         <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: 12, padding: '12px 16px', marginBottom: 12 }}>
           <p style={{ fontFamily: SANS, fontSize: 13, color: '#B91C1C', lineHeight: 1.5 }}>
-            The coach took too long to respond — tap below to try again.
+            The coach couldn’t respond — tap below to try again.
           </p>
         </div>
       )}
@@ -2276,6 +2277,7 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
             conversationHistory,
           }),
         })
+        if (!res.ok) throw new Error('coach unavailable')
         const debrief = await res.json()
         const summary = debrief.overall_summary || 'Session complete — good work showing up to practice.'
         const finalMsgs = [...next, { role: 'coach', content: summary }]
@@ -2322,6 +2324,7 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
         setDone(true)
         return
       }
+      if (!res.ok) throw new Error('coach unavailable')
       const data = await res.json()
       const newTurn = turn + 1
       setTurn(newTurn)
@@ -2570,7 +2573,7 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
         {sendError && !done && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px', background: '#FEF2F2', borderBottom: `1px solid #FECACA` }}>
             <p style={{ fontFamily: SANS, fontSize: 12, color: '#B91C1C', lineHeight: 1.4 }}>
-              The AI took too long to respond — tap to try again.
+              The AI couldn’t respond — tap to try again.
             </p>
             <button
               onClick={() => send(undefined, { retry: true })}
@@ -4557,7 +4560,7 @@ function ScenarioDebriefScreen({ session, onBack, onTryAgain, onMarkComplete, co
   const scenario = session?.scenarioData
   const messages = session?.messages || []
 
-  useEffect(() => {
+  const loadDebrief = () => {
     if (!scenario || messages.length < 2) {
       setLoading(false)
       return
@@ -4572,26 +4575,13 @@ function ScenarioDebriefScreen({ session, onBack, onTryAgain, onMarkComplete, co
         scenario: { title: scenario.title, challenge: scenario.challenge || '', coaching_focus: scenario.coaching_focus || [] },
       }),
     })
-      .then((r) => { if (r.status === 429) throw new Error('daily_limit'); return r.json() })
+      .then((r) => { if (!r.ok) throw new Error('debrief unavailable'); return r.json() })
       .then((d) => setDebrief(d))
-      .catch(() => {
-        const focusScores = {}
-        ;(scenario.coaching_focus || []).forEach((f) => { focusScores[f] = 3 })
-        setDebrief({
-          overall_rating: 3,
-          overall_summary: 'You completed the simulation. Review the conversation above to identify your strongest and weakest moments.',
-          what_landed: { observation: 'You engaged with the scenario and kept the conversation going.', quote: '', why_it_works: 'Staying present in a difficult conversation is the foundation of everything else.' },
-          what_created_friction: { observation: 'Some responses could have been sharper and more direct.', quote: '', impact: 'Vague language gives the counterpart room to dismiss your points.' },
-          the_pattern: 'Review the transcript for a habit that repeated across your exchanges.',
-          try_this_instead: 'Focus on one specific improvement for your next attempt.',
-          the_principle: 'Precision earns credibility.',
-          focus_scores: focusScores,
-          speech_observations: { filler_phrases: [], hedging_language: [], strong_moments: [] },
-          next_challenge: 'Try the next difficulty level.',
-        })
-      })
+      .catch(() => setDebrief(null))  // shows the "unavailable" card; never a made-up score
       .finally(() => setLoading(false))
-  }, [])
+  }
+
+  useEffect(() => { loadDebrief() }, [])
 
   const DIFFICULTIES = ['easy', 'medium', 'hard']
   const currentDiff  = session?.difficulty || 'medium'
@@ -4797,7 +4787,8 @@ function ScenarioDebriefScreen({ session, onBack, onTryAgain, onMarkComplete, co
                 Focus areas
               </p>
               {scenario.coaching_focus.map((f, i) => {
-                const score = debrief.focus_scores?.[f] || 3
+                const score = debrief.focus_scores?.[f]
+                if (!score) return null
                 const pct   = Math.round((score / 5) * 100)
                 const barColor = score >= 4 ? C.teal : score >= 3 ? C.blue : C.coral
                 return (
@@ -4904,7 +4895,8 @@ function ScenarioDebriefScreen({ session, onBack, onTryAgain, onMarkComplete, co
           <p style={{ fontFamily: SERIF, color: C.inkSoft, fontSize: 15, fontStyle: 'italic' }}>
             Debrief unavailable — try again in a moment.
           </p>
-          <Btn onClick={onBack} style={{ marginTop: 16 }}>Back to track</Btn>
+          {messages.length >= 2 && <Btn onClick={loadDebrief} style={{ marginTop: 16 }}>Try again</Btn>}
+          <Btn variant="ghost" onClick={onBack} style={{ marginTop: 10 }}>Back</Btn>
         </Card>
       )}
     </div>
