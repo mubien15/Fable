@@ -158,7 +158,8 @@ Make it feel written specifically for this person's situation. Do not be generic
     if (mode === 'simulation') {
       // `scenario` may be a full structured object (from scenario tracks)
       // or a plain context string (from custom coach sessions)
-      const history = (sessionHistory || []).map((m) => ({
+      // Hints are coaching for the user, not something the counterpart said.
+      const history = (sessionHistory || []).filter((m) => m.role !== 'hint').map((m) => ({
         role: m.role === 'user' ? 'user' : 'assistant',
         content: m.content,
       }))
