@@ -9,6 +9,7 @@ import {
 import { schedulePush, pushNow } from '../lib/cloudSync'
 import { supabase } from '../lib/supabaseClient'
 import { apiFetch } from '../lib/apiClient'
+import { splitForSpeech } from '../lib/splitForSpeech'
 
 // ═══════════════════════════════════════════════
 // FEATURE FLAGS
@@ -1961,6 +1962,9 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
   // ── Voice mode ──────────────────────────────────────────────────────────────
   const [voiceEnabled, setVoiceEnabled] = useState(() => session?.voiceEnabled !== false)
   const [isPlaying, setIsPlaying] = useState(false)
+  const [voiceStarted, setVoiceStarted] = useState(false)  // false = voice still being prepared
+  const openingRef  = useRef(null)     // opening line, prepared before the user taps
+  const speakJobRef = useRef(null)     // the line being spoken, so that it can be cancelled
   const [ttsError,  setTtsError]  = useState(null)   // null = ok, string = error message to show
   // Opening line needs a user-gesture tap on iOS before audio can play.
   // If voice is on and there's an opening line, show a "Tap to begin" button first.
@@ -1987,7 +1991,7 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
     const el = new Audio()
     el.preload = 'auto'
     audioElRef.current = el
-    return () => { el.pause(); el.src = '' }
+    return () => { speakJobRef.current?.cancel(); el.pause(); el.src = '' }
   }, [])
 
   // Play a silent WAV on the element once per session to satisfy iOS/Safari's
@@ -2005,10 +2009,13 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
   // Safe because speak() is always async — the stale src='' error fires during
   // the await fetch/blob gap, before the next el.onerror handler is attached.
   const stopSpeaking = (releaseForMic = false) => {
+    speakJobRef.current?.cancel()
+    speakJobRef.current = null
     const el = audioElRef.current
     if (el) {
       el.onended = null
       el.onerror = null
+      el.onplaying = null
       if (!el.paused) el.pause()
       if (releaseForMic) {
         // Release audio session so iOS can switch to record mode for the mic.
@@ -2020,96 +2027,122 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
       audioBlobUrlRef.current = null
     }
     setIsPlaying(false)
+    setVoiceStarted(false)
   }
 
-  const speak = async (text, voice = 'onyx') => {
-    const role = session?.scenarioData?.counterpartRole
-    if (!text) return
+  // Fetch the audio for one part of a line.
+  const fetchClip = async (text, voice, signal) => {
+    const res = await apiFetch('/api/speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice, role: session?.scenarioData?.counterpartRole }),
+      signal,
+    })
+    if (!res.ok) {
+      const info = await res.json().catch(() => ({}))
+      throw new Error(info.error || `API error ${res.status}`)
+    }
+    const blob = await res.blob()
+    if (blob.size === 0) throw new Error('The voice came back empty — you can keep going by reading the replies.')
+    return blob
+  }
 
-    // Strip roleplay action cues before sending to TTS — they sound wrong
-    // when read aloud (*sighs*, *looks confused*, [frustrated], etc.).
-    // The full text (with cues) is still shown in the chat bubble.
+  // Play one clip on the shared element. Resolves when it has finished.
+  const playClip = (blob) => new Promise((resolve, reject) => {
+    const el = audioElRef.current
+    if (!el) return resolve()
+    const url = URL.createObjectURL(blob)
+    audioBlobUrlRef.current = url
+    const clear = () => {
+      URL.revokeObjectURL(url)
+      if (audioBlobUrlRef.current === url) audioBlobUrlRef.current = null
+      el.onended = null
+      el.onerror = null
+      el.onplaying = null
+    }
+    // Attach handlers BEFORE setting src so no events are missed.
+    el.onplaying = () => setVoiceStarted(true)
+    el.onended = () => { clear(); resolve() }
+    el.onerror = () => { clear(); reject(new Error('Audio playback failed — try refreshing')) }
+    el.src = url
+    el.play()?.catch((err) => {
+      if (err.name === 'AbortError') return  // stopped or replaced on purpose
+      clear()
+      reject(new Error(`Playback blocked (${err.name}) — tap Send first to unlock audio`))
+    })
+  })
+
+  // Strip roleplay action cues before sending to TTS — they sound wrong
+  // when read aloud (*sighs*, *looks confused*, [frustrated], etc.).
+  // The full text (with cues) is still shown in the chat bubble.
+  const toSpoken = (text) => {
     const spoken = text
       .replace(/\*[^*\n]+\*/g, '')   // *action cues*
       .replace(/\[[^\]\n]+\]/g, '')  // [action cues]
       .replace(/\s{2,}/g, ' ')
       .trim()
+    return spoken.length > 500 ? spoken.slice(0, 497) + '…' : spoken
+  }
+
+  // Ask for all parts of a line at the same time. Errors are handled when each
+  // part's turn comes, so they are silenced here.
+  const fetchParts = (spoken, voice, signal) => {
+    const clips = splitForSpeech(spoken).map((part) => fetchClip(part, voice, signal))
+    clips.forEach((c) => c.catch(() => {}))
+    return clips
+  }
+
+  // The opening line is known in advance, so make its audio while the user is
+  // still reading the screen.
+  useEffect(() => {
+    if (!hasOpeningLine) return
+    const abort = new AbortController()
+    const spoken = toSpoken(session.scenarioData.opening_line)
+    if (spoken) openingRef.current = { spoken, clips: fetchParts(spoken, session.scenarioData.voice || 'onyx', abort.signal) }
+    return () => { openingRef.current = null; abort.abort() }
+  }, [])
+
+  const speak = async (text, voice = 'onyx') => {
+    if (!text) return
+    const spoken = toSpoken(text)
     if (!spoken) return  // nothing left to say after stripping
 
     stopSpeaking()
     setIsPlaying(true)
     setTtsError(null)
 
+    const abort = new AbortController()
+    const job = { cancelled: false, cancel() { this.cancelled = true; abort.abort() } }
+    speakJobRef.current = job
+
     try {
-      const ttsText = spoken.length > 500 ? spoken.slice(0, 497) + '…' : spoken
-      const res = await apiFetch('/api/speak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: ttsText, voice, role }),
-      })
-
-      if (!res.ok) {
-        let msg = `API error ${res.status}`
-        try { const j = await res.json(); msg = j.error || msg } catch {}
-        console.error('[TTS] API error:', msg)
-        setIsPlaying(false)
-        setTtsError(msg)
-        return
+      // Start with the first part as soon as it is ready, instead of waiting for
+      // the whole line.
+      let clips
+      if (openingRef.current?.spoken === spoken) {
+        const prepared = openingRef.current.clips
+        openingRef.current = null
+        if (await Promise.all(prepared).then(() => true, () => false)) clips = prepared
+        if (job.cancelled) return
       }
-
-      const blob = await res.blob()
-      if (blob.size === 0) {
-        setIsPlaying(false)
-        setTtsError('Empty audio response from OpenAI')
-        return
+      clips ??= fetchParts(spoken, voice, abort.signal)
+      for (const clip of clips) {
+        const blob = await clip
+        if (job.cancelled) return
+        await playClip(blob)
+        if (job.cancelled) return
       }
-
-      const url = URL.createObjectURL(blob)
-      audioBlobUrlRef.current = url
-
-      const el = audioElRef.current
-      if (!el) { setIsPlaying(false); return }
-
-      // Attach handlers BEFORE setting src so no events are missed.
-      el.onended = () => {
-        URL.revokeObjectURL(url)
-        audioBlobUrlRef.current = null
-        el.onended = null
-        el.onerror = null   // cleared before src change — harmless error below
-        setIsPlaying(false)
-        // Set src='' to signal iOS the audio element is done so it can release
-        // the "playback" audio session. Do NOT call el.load() — that re-activates
-        // the element and keeps the session alive longer.
-        // The empty-src error fires on the now-null onerror → no harm.
-        el.src = ''
-        // No mic-handoff delay needed: MediaRecorder (unlike Web Speech API) works
-        // immediately after playback, so "Tap to speak" appears instantly.
-      }
-      el.onerror = (e) => {
-        console.error('[TTS] Audio element error:', e)
-        URL.revokeObjectURL(url)
-        audioBlobUrlRef.current = null
-        el.onended = null
-        el.onerror = null
-        setIsPlaying(false)
-        setTtsError('Audio playback failed — try refreshing')
-      }
-      // Set src after handlers; the browser queues load events on the same tick.
-      el.src = url
-
-      const playPromise = el.play()
-      if (playPromise) {
-        playPromise.catch((err) => {
-          console.error('[TTS] play() blocked:', err.name)
-          setIsPlaying(false)
-          setTtsError(`Playback blocked (${err.name}) — tap Send first to unlock audio`)
-        })
-      }
+      // Set src='' so iOS releases the "playback" audio session for the mic.
+      // Do NOT call el.load() — that re-activates the element.
+      if (audioElRef.current) audioElRef.current.src = ''
     } catch (err) {
-      console.error('[TTS] speak() error:', err)
-      setIsPlaying(false)
+      if (job.cancelled) return
+      console.error('[TTS]', err)
       setTtsError(err?.message || 'Unexpected TTS error')
     }
+    speakJobRef.current = null
+    setIsPlaying(false)
+    setVoiceStarted(false)
   }
 
   // Opening line is triggered by user tap (handleBegin) to satisfy iOS audio unlock requirement.
@@ -2146,6 +2179,14 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
   const startRecording = async () => {
     unlockAudio()
     setTtsError(null)
+    // While the user talks, get a voice connection ready for the reply.
+    if (voiceEnabled) {
+      apiFetch('/api/speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ warm: true, voice: session?.scenarioData?.voice || 'onyx' }),
+      }).catch(() => {})
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setTtsError('Voice recording is not supported in this browser.')
       return
@@ -2155,7 +2196,8 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
       mediaStreamRef.current = stream
       const mime = pickMime()
       recMimeRef.current = mime || 'audio/mp4'
-      const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
+      // Speech needs far less than the default quality, and a smaller file uploads faster.
+      const mr = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 48000 })
       audioChunksRef.current = []
       mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data) }
       mediaRecorderRef.current = mr
@@ -2639,7 +2681,7 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
             )}
 
             {isPlaying ? (
-              /* AI is speaking */
+              /* AI is speaking, or about to */
               <div
                 onClick={() => stopSpeaking(true)}
                 style={{ cursor: 'pointer', padding: '10px 0 4px', userSelect: 'none' }}
@@ -2649,12 +2691,13 @@ function SimulationScreen({ session, setScreen, setSessions, sessions, onSaveMes
                     <span key={i} style={{
                       display: 'block', width: 4, borderRadius: 2,
                       background: C.blue,
-                      animation: `voiceWave 1.2s ease-in-out ${delay}s infinite`,
+                      opacity: voiceStarted ? 1 : 0.35,
+                      animation: voiceStarted ? `voiceWave 1.2s ease-in-out ${delay}s infinite` : 'none',
                     }} />
                   ))}
                 </div>
                 <p style={{ fontFamily: SANS, fontSize: 12, color: C.inkSoft, margin: 0 }}>
-                  Tap to interrupt
+                  {voiceStarted ? 'Tap to interrupt' : 'About to speak…'}
                 </p>
               </div>
             ) : transcribing ? (
