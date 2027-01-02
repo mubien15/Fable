@@ -1,5 +1,5 @@
 import { requireUser } from '../../lib/usageLimit'
-import { speakLine } from '../../lib/speech'
+import { speakLine, warmVoice } from '../../lib/speech'
 
 export const config = { maxDuration: 60 }
 
@@ -12,7 +12,14 @@ export default async function handler(req, res) {
   const user = await requireUser(req)
   if (!user) return res.status(401).json({ error: 'Please sign in again.' })
 
-  const { text, voice, role } = req.body
+  const { text, voice, role, warm } = req.body
+
+  // Sent when the user starts talking: get a voice connection ready for the reply.
+  if (warm) {
+    await warmVoice(voice).catch((e) => console.error('[speak] warm-up failed:', e?.message || e))
+    return res.status(204).end()
+  }
+
   if (typeof text !== 'string' || !text.trim()) {
     return res.status(400).json({ error: 'No text provided' })
   }

@@ -56,6 +56,7 @@ export default async function handler(req, res) {
 
       const reply = await askClaude({
         replyTokens: 500,
+        cacheSystem: true,
         system: buildCoachPrompt(coachMode, lifeArea, guidedAnswers),
         messages: history,
       })
@@ -168,6 +169,7 @@ Make it feel written specifically for this person's situation. Do not be generic
       const { archetypeSeed = null } = req.body
       const reply = await askClaude({
         replyTokens: 256,
+        cacheSystem: true,
         system: buildScenarioPrompt(scenario, difficulty, userRole, archetypeSeed),
         messages: history,
       })
